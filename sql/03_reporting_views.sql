@@ -1,20 +1,25 @@
 use council_spending;
 
--- VIEW 1 : spend vs budget variance register 
+-- VIEW 1: Spend vs Budget Variance Register
 
-CREATE VIEW variance_register AS
-    SELECT 
+CREATE OR REPLACE VIEW variance_register AS
+
+WITH variance_summary AS (
+    SELECT
         council_name,
         department,
         spend_category,
+
         SUM(CASE
             WHEN recorded_spend = 1 THEN actual_spend_gbp
             ELSE 0
         END) AS recorded_spend,
+
         SUM(CASE
             WHEN recorded_spend = 1 THEN budget_amount_gbp
             ELSE 0
         END) AS total_budget,
+
         (SUM(CASE
             WHEN recorded_spend = 1 THEN actual_spend_gbp
             ELSE 0
@@ -22,27 +27,54 @@ CREATE VIEW variance_register AS
             WHEN recorded_spend = 1 THEN budget_amount_gbp
             ELSE 0
         END)) AS variance,
-        (SUM(CASE
-            WHEN recorded_spend = 1 THEN actual_spend_gbp else 0
-        END) - SUM(CASE
-            WHEN recorded_spend = 1 THEN budget_amount_gbp
-        END)) * 100 / NULLIF(SUM(CASE
-                    WHEN recorded_spend = 1 THEN budget_amount_gbp else 0
-                END),
-                0) AS variance_pct,
+
         SUM(CASE
             WHEN recorded_spend = 1 THEN 1
             ELSE 0
         END) AS transaction_count
-    FROM
-        accepted_data
-    GROUP BY council_name , department , spend_category;
+
+    FROM accepted_data
+    GROUP BY council_name, department, spend_category
+)
+
+SELECT
+    council_name,
+    department,
+    spend_category,
+    recorded_spend,
+    total_budget,
+    variance,
+
+    variance * 100.0 / NULLIF(total_budget, 0)
+        AS variance_pct,
+
+    transaction_count,
+
+    ABS(variance) AS absolute_variance,
+
+    DENSE_RANK() OVER (
+        ORDER BY ABS(variance) DESC
+    ) AS variance_rank
+
+FROM variance_summary;
     
     select * from variance_register;
-    select count(*) from variance_register;
+SELECT COUNT(*)
+FROM variance_register;
+
+SELECT
+    council_name,
+    department,
+    spend_category,
+    variance,
+    absolute_variance,
+    variance_rank
+FROM variance_register
+ORDER BY variance_rank
+LIMIT 10;
     
 --  VIEW monthly_council_spend AS
-CREATE VIEW monthly_council_spend AS
+CREATE OR REPLACE VIEW monthly_council_spend AS
 SELECT
     CAST(DATE_FORMAT(transaction_date, '%Y-%m-01') AS DATE)
         AS month_start,
@@ -77,7 +109,7 @@ SELECT COUNT(*) AS row_count
 FROM monthly_council_spend;
 
 -- View 3 - View 3: The Supplier & Procurement Concentration View
-CREATE VIEW procurement_concentration AS
+CREATE OR REPLACE VIEW procurement_concentration AS
 WITH recorded_data AS (
     SELECT
         council_name,
@@ -171,16 +203,16 @@ SELECT COUNT(*) AS row_count
 FROM procurement_concentration;
 
 -- View 4: The Payment Status & Data Completeness View
-CREATE VIEW governance_payment_summary AS
+ CREATE or replace view governance_payment_summary AS
 WITH council_summary AS (
     SELECT
         council_name,
         COUNT(*) AS total_transaction_count,
         SUM(actual_spend_gbp) AS total_value_gbp,
 
-        SUM(CASE WHEN payment_status = 'Paid'
+        SUM(CASE WHEN payment_status = 'paid'
             THEN 1 ELSE 0 END) AS paid_count,
-        SUM(CASE WHEN payment_status = 'Paid'
+        SUM(CASE WHEN payment_status = 'paid'
             THEN actual_spend_gbp ELSE 0 END) AS paid_value,
 
         SUM(CASE WHEN payment_status = 'Approved'
@@ -208,10 +240,45 @@ WITH council_summary AS (
 
     FROM accepted_data
     GROUP BY council_name
+),
+latest_audit AS (
+    SELECT MAX(run_id) AS run_id
+    FROM load_audit
+    WHERE status = 'succeeded'
+),
+
+rejected_summary AS (
+    SELECT
+        council_name,
+        COUNT(*) AS rejected_count
+    FROM rejected_data
+    WHERE audit_run_id = (
+        SELECT run_id FROM latest_audit
+    )
+    GROUP BY council_name
+),
+
+review_summary AS (
+    SELECT
+        council_name,
+        COUNT(*) AS review_count
+    FROM review_data
+    WHERE audit_run_id = (
+        SELECT run_id FROM latest_audit
+    )
+    GROUP BY council_name
+),
+
+all_councils AS (
+    SELECT council_name FROM council_summary
+    UNION
+    SELECT council_name FROM rejected_summary
+    UNION
+    SELECT council_name FROM review_summary
 )
 
 SELECT
-    council_name,
+    ac.council_name,
     total_transaction_count,
     total_value_gbp,
 
@@ -243,28 +310,33 @@ SELECT
     missing_supplier_count,
     missing_supplier_count * 100.0
         / NULLIF(total_transaction_count, 0)
-        AS missing_supplier_pct
+        AS missing_supplier_pct,
+        COALESCE(rs.rejected_count, 0) AS rejected_count,
+        COALESCE(rv.review_count, 0) AS review_count
 
-FROM council_summary;
+FROM all_councils ac
 
-SELECT *
-FROM governance_payment_summary
-ORDER BY council_name;
+LEFT JOIN council_summary cs
+    ON ac.council_name <=> cs.council_name
 
-SELECT COUNT(*) AS council_count
+LEFT JOIN rejected_summary rs
+    ON ac.council_name <=> rs.council_name
+
+LEFT JOIN review_summary rv
+    ON ac.council_name <=> rv.council_name;
+
+-- check tables 
+show tables;	
+
+-- checking table structures for council_name
+DESCRIBE rejected_data;
+DESCRIBE review_data;
+
+SELECT
+    COUNT(*) AS council_count,
+    SUM(total_transaction_count) AS accepted_count,
+    SUM(rejected_count) AS rejected_count,
+    SUM(review_count) AS review_count
 FROM governance_payment_summary;
 
-SHOW COLUMNS FROM council_spending.load_audit;
-
-SELECT COUNT(*) AS final_rows
-FROM council_spending.accepted_data;
-SELECT
-    @run_id AS session_run_id,
-    @ready AS ready_to_promote,
-    (SELECT COUNT(*) FROM council_spending.accepted_data_import) AS staging_rows;
-
-SELECT run_id, status, staged_count, final_count, error_message
-FROM council_spending.load_audit
-ORDER BY run_id DESC
-LIMIT 3;
-
+select * from governance_payment_summary;

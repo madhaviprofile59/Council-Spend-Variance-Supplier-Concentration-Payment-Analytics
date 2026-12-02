@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS rejected_data (
     exception_id BIGINT AUTO_INCREMENT PRIMARY KEY,
     audit_run_id BIGINT NOT NULL,
     transaction_id VARCHAR(100),
+    council_name VARCHAR(255),
     transaction_date_raw VARCHAR(100),
     reason_code VARCHAR(100) NOT NULL,
     INDEX (audit_run_id),
@@ -63,6 +64,7 @@ CREATE TABLE IF NOT EXISTS review_data (
     exception_id BIGINT AUTO_INCREMENT PRIMARY KEY,
     audit_run_id BIGINT NOT NULL,
     transaction_id VARCHAR(100),
+     council_name VARCHAR(255),
     actual_spend_gbp DECIMAL(14,2),
     reason_code VARCHAR(100) NOT NULL,
     INDEX (audit_run_id),
@@ -70,3 +72,36 @@ CREATE TABLE IF NOT EXISTS review_data (
 ) ENGINE = InnoDB;
 
 SHOW FULL TABLES FROM council_spending;
+
+-- Modifying existing table 
+ALTER TABLE rejected_data
+ADD COLUMN council_name VARCHAR(255)
+AFTER transaction_id;
+
+ALTER TABLE review_data
+ADD COLUMN council_name VARCHAR(255)
+AFTER transaction_id;
+
+-- verifying the change 
+DESCRIBE rejected_data;
+describe review_data;
+
+-- checking the existing data 
+select * from rejected_data limit 10;
+select * from review_data limit 10;
+
+-- creating temporary staging table 
+CREATE TEMPORARY TABLE rejected_council_staging (
+    transaction_id VARCHAR(100),
+    council_name VARCHAR(255)
+);
+
+CREATE TEMPORARY TABLE review_council_staging (
+    transaction_id VARCHAR(100),
+    council_name VARCHAR(255)
+);
+
+DESCRIBE rejected_council_staging;
+DESCRIBE review_council_staging;
+
+
