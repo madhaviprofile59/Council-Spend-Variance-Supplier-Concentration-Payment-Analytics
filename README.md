@@ -1,70 +1,135 @@
+
 # Local Council Spending Analysis
 
-## Project overview
+## Project Overview
 
-I built an end-to-end analytics workflow using Python, MySQL and Power BI to analyse sample council spending data. The report helps users compare recorded spending against budget, see how spend is distributed across suppliers and understand how much has been paid or is still pending.
+An end-to-end data analytics project using Python, MySQL and Power BI to analyse 50,000 sample council transactions.
 
-## Datasets and project files
+The project focuses on budget variance, spending trends, supplier concentration, procurement analysis and payment monitoring, supported by a structured ETL pipeline, data quality controls and execution auditing.
 
-| Project material | What it contains |
+## Tools and Technologies
+
+- **Python:** pandas, NumPy and Matplotlib
+- **MySQL:** Data loading, validation, CTEs, window functions and reporting views
+- **Power BI:** Data modelling, DAX and interactive dashboards
+- **Git and GitHub:** Version control and documentation
+
+
+## Project Workflow
+
+**Raw Data (50,000 transactions)**
+
+↓
+ 
+**Python — Data Ingestion, Cleaning and Validation**
+
+↓
+
+**Accepted (49,570) | Rejected (180) | Review (250)**
+
+↓
+
+**MySQL — Staging, Validation and Execution Audit**
+
+↓
+
+**SQL — Reporting Views and Business Analysis**
+
+↓
+
+**Power BI — Interactive Dashboards and Insights**
+
+### Phase 1 — Python Data Cleaning and Validation
+
+- Performed data ingestion, profiling and exploratory analysis.
+- Implemented validation rules for invalid dates, missing mandatory fields, duplicate transaction IDs, invalid currencies and numerical amounts.
+- Routed negative spending amounts for review.
+- Standardised payment statuses and flagged missing suppliers.
+- Flagged recorded transactions above £50,000 without removing them.
+- Generated exception files with reason codes and source row numbers.
+- Produced a data quality summary containing 53 unique metrics.
+
+### Phase 2 — MySQL Loading and Analysis
+
+- Implemented staging tables and transaction-controlled data loading.
+- Created a load audit table with dynamic run IDs, timestamps, reconciliation counts and execution status.
+- Validated row counts and financial totals before promoting data into the final reporting table.
+
+Developed four reporting views:
+
+| Reporting View | Purpose |
 | --- | --- |
-| [Raw data](raw/) | Sample council transactions with dates, departments, suppliers, budgets and payment statuses |
-| [Processed data](processed/) | Accepted transactions, records for review and a data quality summary |
-| [Rejected records](rejected/) | Transactions that failed validation |
-| [Python notebook](python/local%20council.ipynb) | Data cleaning, validation and reconciliation |
-| [MySQL scripts](sql/) | Table creation, controlled loading and reporting views |
+| Budget Variance Register | Identify and rank overspending and underspending |
+| Monthly Spend Against Budget | Monitor spending trends |
+| Procurement Concentration | Analyse suppliers, procurement methods and funding sources |
+| Governance and Payment Summary | Monitor payment statuses and council-level exceptions |
 
-## Tools and technologies
+### Phase 3 — Power BI Reporting
 
-| Tool | How I used it |
-| --- | --- |
-| Python and pandas | Cleaned transactions, applied validation rules and reconciled row counts |
-| MySQL | Staged accepted data, tracked the load and created reporting views |
-| Power BI and DAX | Built a date table, defined reusable measures and designed report visuals |
-| Git and GitHub | Tracked project changes and shared the analysis |
+Developed four interactive reporting pages using data modelling, DAX measures, KPI cards, trend analysis and conditional formatting.
 
-## Project phases
+- Executive Summary
+- Council and Department Analysis
+- Supplier and Procurement
+- Payment Status and Data Quality
 
-### Phase 1 Python data cleaning and validation
-
-- Applied strict date validation and rejected transactions in currencies other than GBP.
-- Routed negative amounts for review so they could be checked separately.
-- Derived flags for recorded, paid and pending spend using payment status.
-- Exported accepted, rejected and review records separately and reconciled their counts to the input.
-
-### Phase 2 MySQL loading and analysis
-
-I loaded the accepted transactions into a staging table, moved them into the reporting table within a transaction and verified the final row count. I used a load audit table to record the counts and completion status.
-
-| Reporting view | Question it answers |
-| --- | --- |
-| Budget variance | Which councils, departments and spending categories are over or under budget? |
-| Monthly spend against budget | When did recorded spend diverge from budget? |
-| Supplier share by council | What proportion of each council’s recorded spend went to each supplier? |
-| Payment status summary | How is spending split across payment statuses? |
-
-### Supplier and procurement dashboard
+## Dashboard Preview
 
 ![Supplier and Procurement dashboard](./PowerBI/supplier-and-procurement-dashboard.png)
 
-**What the dashboard shows**
+## Key Findings
 
-- **Procurement methods.** Frameworks had the highest recorded spend of the five methods shown at **£106.68m**, followed by purchase orders at **£100.51m**.
-- **Funding sources.** Public Health Grant was the largest funding source shown at **£127.84m**, compared with **£118.36m** for the General Fund.
-- **Supplier share.** Northstar Care Group accounted for **10.48%** of Eastford Council’s recorded spend in the view shown. A further **2.20%** was grouped under **Not recorded**, making missing supplier information visible.
+| Metric | Result |
+| --- | ---: |
+| Input transactions | 50,000 |
+| Accepted transactions | 49,570 |
+| Rejected transactions | 180 |
+| Transactions requiring review | 250 |
+| Total accepted actual spend | £617.07m |
+| Total accepted budget | £648.48m |
+| Recorded spend | £494.67m |
+| High-value recorded transactions | 1,362 |
+| Unaccounted records | 0 |
 
-### Phase 3 Power BI modelling and reporting
+- Frameworks accounted for the highest recorded spend among procurement methods at £106.68m.
+- Public Health Grant was the largest funding source shown at £127.84m.
+- Northstar Care Group accounted for 10.48% of Eastford Council's recorded spend.
 
-I added a date table and built DAX measures for recorded, paid and pending spend, budget variance, transaction count and supplier share. The report also includes a monthly spend trend, a council-by-department variance matrix and a payment status and data quality page.
+## Data Quality and Reproducibility
 
-## Metric definitions
+The ETL pipeline was tested through repeated executions to verify consistent results.
 
-| Metric | Definition |
+- Python dependencies documented in `requirements.txt`.
+- Unique execution run IDs and timestamps generated.
+- SHA-256 checksum comparison passed for all four Python output files.
+- Quality summary validated with zero duplicate metrics.
+- SQL Runs 5 and 6 completed successfully with matching row counts and financial totals.
+- Re-runnable SQL scripts and separate historical migration scripts implemented.
+
+## Project Files
+
+| Resource | Description |
 | --- | --- |
-| Recorded spend | Includes paid, approved, pending and under-review transactions. Excludes cancelled transactions. |
-| Paid spend | Includes transactions with a paid status. |
-| Pending spend | Includes approved, pending and under-review transactions. |
-| Budget variance | Recorded spend minus budget. Variance percentage is blank when the budget is zero or missing. |
-| Supplier share | Supplier recorded spend divided by the council’s total recorded spend within the other active report filters. |
+| [Raw Data](raw/) | Original dataset |
+| [Processed Data](processed/) | Accepted data, review records and quality summary |
+| [Rejected Records](rejected/) | Rejected transactions |
+| [Python Notebook](python/local%20council.ipynb) | Data cleaning and validation |
+| [SQL Scripts](sql/) | Database creation, loading and reporting |
+| [Power BI](PowerBI/) | Interactive reporting |
+| [Requirements](requirements.txt) | Python dependencies |
 
-*The figures shown are from the sample dataset used in this portfolio project.*
+## How to Run
+
+1. Install dependencies using `pip install -r requirements.txt`.
+2. Execute the Python notebook with the raw dataset at the specified relative path.
+3. Copy the generated CSV files into the permitted MySQL import directory and configure the import paths.
+4. Execute the table creation, staged loading and reporting view scripts in sequence, following the validation and commit instructions.
+5. Connect and refresh the Power BI report.
+
+## Business Value
+
+The project demonstrates how a validated and reproducible analytics pipeline can support financial monitoring, identify budget deviations, improve procurement visibility and strengthen data governance.
+
+---
+
+*This project uses a sample council spending dataset for portfolio and educational purposes.*
