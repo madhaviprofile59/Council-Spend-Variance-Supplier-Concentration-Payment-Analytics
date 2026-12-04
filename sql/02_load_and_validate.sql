@@ -1,5 +1,12 @@
 USE council_spending;
+SHOW VARIABLES LIKE 'secure_file_priv';
+-- Before executing this script:
+-- 1. Check the secure_file_priv directory.
+-- 2. Copy the processed CSV files into that directory.
+-- 3. Update the LOAD DATA INFILE paths to match
+--    your MySQL installation directory.
 
+-- -------------------------
 -- Run Steps 1 through 4 in the same Workbench connection.
 -- If you reconnect, restart at Step 1 to establish a new audit run.
 -- Use the latest quality_summary.csv.
@@ -42,8 +49,8 @@ IGNORE 1 LINES
     spend_category, supplier_name, description_column,
     actual_spend_gbp, budget_amount_gbp, spend_type,
     @original_payment_status, procurement_method, funding_source, currency,
-    @supplier_flag, payment_status, @recorded_spend, @paid_spend,
-    @pending_spend, @variance_gbp, @variance_pct, @supplier_share
+    @supplier_flag, payment_status, @recorded_spend, is_high_value,
+	@paid_spend, @pending_spend, @variance_gbp, @variance_pct, @supplier_share
 )
 SET
     transaction_date = STR_TO_DATE(TRIM(@transaction_date), '%Y-%m-%d'),
@@ -118,8 +125,9 @@ SELECT COALESCE(
               OR payment_status IS NULL
               OR payment_status NOT IN ('paid', 'approved', 'pending', 'under review', 'cancelled')
               OR NOT (recorded_spend <=> (payment_status <> 'cancelled'))
-              OR NOT (paid_spend <=> (payment_status = 'paid'))
-              OR NOT (pending_spend <=> (payment_status IN ('approved', 'pending', 'under review')))
+			  OR NOT (is_high_value <=> (recorded_spend = 1 AND actual_spend_gbp > 50000))
+			  OR NOT (paid_spend <=> (payment_status = 'paid'))
+			  OR NOT (pending_spend <=> (payment_status IN ('approved', 'pending', 'under review')))
     ), 0) INTO @ready;
 
 UPDATE load_audit
@@ -132,6 +140,8 @@ COMMIT;
 SELECT @run_id AS session_run_id, @load_conditions AS import_diagnostics,
        @ready AS ready_to_promote, @staged_count AS staged_count,
        @staged_actual AS staged_actual, @staged_budget AS staged_budget;
+       
+       
 
 -- STEP 3: Run only if Step 2 showed a run ID and ready_to_promote = 1.
 -- Execute this preflight separately. Continue only if can_start_step_3 = 1.
@@ -145,8 +155,8 @@ SET @previous_safe_updates = @@SESSION.sql_safe_updates;
 SET SESSION sql_safe_updates = 0;
 START TRANSACTION;
 
--- Exception files must have the original 14 columns followed by reason_code.
--- Confirm the headers before running this block.
+-- Exception files must have the original 14 columns
+-- followed by reason_code and source_row_number.
 LOAD DATA INFILE
 'C:/ProgramData/MySQL/MySQL Server 8.0/Uploads/rejected_council_spend.csv'
 INTO TABLE rejected_data
@@ -161,13 +171,16 @@ IGNORE 1 LINES
     @exception_council, @skip_department, @skip_category,
     @skip_supplier, @skip_description, @exception_actual,
     @skip_budget, @skip_type, @skip_status, @skip_method,
-    @skip_funding, @skip_currency, @exception_reason
+    @skip_funding, @skip_currency, @exception_reason, @source_row_number
 )
 SET audit_run_id = @run_id,
     transaction_id = NULLIF(@exception_transaction_id, ''),
     council_name = NULLIF(TRIM(@exception_council), ''),
     transaction_date_raw = NULLIF(@exception_date, ''),
-    reason_code = TRIM(TRAILING '\r' FROM @exception_reason);
+    reason_code = TRIM(@exception_reason),
+source_row_number = CAST(
+    NULLIF(TRIM(TRAILING '\r' FROM @source_row_number), '')
+    AS UNSIGNED );
 
 GET DIAGNOSTICS @rejected_conditions = NUMBER;
 SHOW WARNINGS;
@@ -186,187 +199,20 @@ IGNORE 1 LINES
     @exception_council, @skip_department, @skip_category,
     @skip_supplier, @skip_description, @exception_actual,
     @skip_budget, @skip_type, @skip_status, @skip_method,
-    @skip_funding, @skip_currency, @exception_reason
+    @skip_funding, @skip_currency, @exception_reason, @source_row_number
 )
 SET audit_run_id = @run_id,
     transaction_id = NULLIF(@exception_transaction_id, ''),
     council_name = NULLIF(TRIM(@exception_council), ''),
     actual_spend_gbp = NULLIF(TRIM(@exception_actual), ''),
-    reason_code = TRIM(TRAILING '\r' FROM @exception_reason);
+    reason_code = TRIM(@exception_reason),
+source_row_number = CAST(
+    NULLIF(TRIM(TRAILING '\r' FROM @source_row_number), '')
+    AS UNSIGNED
+);
 
 GET DIAGNOSTICS @review_conditions = NUMBER;
 SHOW WARNINGS;
-
-SELECT
-    run_id,
-    accepted_count,
-    rejected_count,
-    review_count,
-    final_count,
-    status
-FROM load_audit
-ORDER BY run_id DESC;
-
-SELECT
-    audit_run_id,
-    COUNT(*) AS rejected_count,
-    COUNT(council_name) AS populated_council_count
-FROM rejected_data
-WHERE audit_run_id = 2
-GROUP BY audit_run_id;
-
-SELECT
-    audit_run_id,
-    COUNT(*) AS review_count,
-    COUNT(council_name) AS populated_council_count
-FROM review_data
-WHERE audit_run_id = 2
-GROUP BY audit_run_id;
-
--- loading data into temp staging table 
-LOAD DATA INFILE
-'C:/ProgramData/MySQL/MySQL Server 8.0/Uploads/rejected_council_spend.csv'
-INTO TABLE rejected_council_staging
-CHARACTER SET utf8mb4
-FIELDS TERMINATED BY ','
-OPTIONALLY ENCLOSED BY '"'
-ESCAPED BY '"'
-LINES TERMINATED BY '\n'
-IGNORE 1 LINES
-(
-    transaction_id,
-    @skip_date,
-    council_name,
-    @skip_department,
-    @skip_category,
-    @skip_supplier,
-    @skip_description,
-    @skip_actual,
-    @skip_budget,
-    @skip_type,
-    @skip_status,
-    @skip_method,
-    @skip_funding,
-    @skip_currency,
-    @skip_reason
-);
-
-SHOW WARNINGS;
-
-LOAD DATA INFILE
-'C:/ProgramData/MySQL/MySQL Server 8.0/Uploads/review_council_spend.csv'
-INTO TABLE review_council_staging
-CHARACTER SET utf8mb4
-FIELDS TERMINATED BY ','
-OPTIONALLY ENCLOSED BY '"'
-ESCAPED BY '"'
-LINES TERMINATED BY '\n'
-IGNORE 1 LINES
-(
-    transaction_id,
-    @skip_date,
-    council_name,
-    @skip_department,
-    @skip_category,
-    @skip_supplier,
-    @skip_description,
-    @skip_actual,
-    @skip_budget,
-    @skip_type,
-    @skip_status,
-    @skip_method,
-    @skip_funding,
-    @skip_currency,
-    @skip_reason
-);
-
-SHOW WARNINGS;
-
-SELECT * FROM rejected_council_staging LIMIT 10;
-
-SELECT * FROM review_council_staging LIMIT 10;
-SELECT
-    COUNT(*) AS total_count,
-    COUNT(DISTINCT transaction_id) AS unique_count,
-    COUNT(NULLIF(TRIM(council_name), '')) AS council_count
-FROM rejected_council_staging;
-
-SELECT
-    COUNT(*) AS total_count,
-    COUNT(DISTINCT transaction_id) AS unique_count,
-    COUNT(NULLIF(TRIM(council_name), '')) AS council_count
-FROM review_council_staging;
-
--- validating transaction_id
-SELECT
-    COUNT(*) AS matched_count,
-    COUNT(DISTINCT r.transaction_id) AS unique_matched_count
-FROM rejected_data r
-INNER JOIN rejected_council_staging s
-    ON r.transaction_id = s.transaction_id
-WHERE r.audit_run_id = 2;
-
-SELECT
-    COUNT(*) AS matched_count,
-    COUNT(DISTINCT r.transaction_id) AS unique_matched_count
-FROM review_data r
-INNER JOIN review_council_staging s
-    ON r.transaction_id = s.transaction_id
-WHERE r.audit_run_id = 2;
-
--- updating the existing table 
-START TRANSACTION;
-
-UPDATE rejected_data r
-INNER JOIN rejected_council_staging s
-    ON r.transaction_id = s.transaction_id
-SET r.council_name = TRIM(s.council_name)
-WHERE r.audit_run_id = 2
-AND r.council_name IS NULL;
-
--- ROLLBACK;
--- SET @previous_safe_updates = @@SESSION.sql_safe_updates;
--- SET SESSION sql_safe_updates = 0;
-
-UPDATE review_data r
-INNER JOIN review_council_staging s
-    ON r.transaction_id = s.transaction_id
-SET r.council_name = TRIM(s.council_name)
-WHERE r.audit_run_id = 2
-AND r.council_name IS NULL;
-
--- validating the updated records 
-SELECT
-    COUNT(*) AS total_count,
-    COUNT(council_name) AS populated_council_count
-FROM rejected_data
-WHERE audit_run_id = 2;
-
-SELECT
-    COUNT(*) AS total_count,
-    COUNT(council_name) AS populated_council_count
-FROM review_data
-WHERE audit_run_id = 2;
-
--- COMMIT;
-
--- SET SESSION sql_safe_updates = @previous_safe_updates;
-
--- calculating council wise count
-SELECT
-    council_name,
-    COUNT(*) AS rejected_count
-FROM rejected_data
-WHERE audit_run_id = 2
-GROUP BY council_name;
-
-SELECT
-    council_name,
-    COUNT(*) AS review_count
-FROM review_data
-WHERE audit_run_id = 2
-GROUP BY council_name;
-
 
 SELECT COUNT(*) INTO @rejected_rows FROM rejected_data WHERE audit_run_id = @run_id;
 SELECT COUNT(*) INTO @review_rows FROM review_data WHERE audit_run_id = @run_id;
@@ -375,8 +221,26 @@ SET @ready = COALESCE(
     @ready = 1
     AND @rejected_conditions = 0 AND @review_conditions = 0
     AND @rejected_rows = @rejected_count AND @review_rows = @review_count
-    AND NOT EXISTS (SELECT 1 FROM rejected_data WHERE audit_run_id = @run_id AND TRIM(reason_code) = '')
-    AND NOT EXISTS (SELECT 1 FROM review_data WHERE audit_run_id = @run_id AND TRIM(reason_code) = ''), 0);
+   AND NOT EXISTS (
+    SELECT 1 FROM rejected_data
+    WHERE audit_run_id = @run_id
+    AND (
+        TRIM(reason_code) = ''
+        OR source_row_number IS NULL
+        OR source_row_number < 2
+        OR source_row_number > @input_count + 1
+    )
+)
+AND NOT EXISTS (
+    SELECT 1 FROM review_data
+    WHERE audit_run_id = @run_id
+    AND (
+        TRIM(reason_code) = ''
+        OR source_row_number IS NULL
+        OR source_row_number < 2
+        OR source_row_number > @input_count + 1
+    )
+), 0);
 
 SELECT @ready AS exceptions_passed, @rejected_rows AS rejected_rows, @review_rows AS review_rows;
 
@@ -387,7 +251,7 @@ SELECT @ready AS exceptions_passed, @rejected_rows AS rejected_rows, @review_row
         spend_category, supplier_name, description_column,
         actual_spend_gbp, budget_amount_gbp, spend_type, payment_status,
         procurement_method, funding_source, currency, supplier_flag,
-        recorded_spend, paid_spend, pending_spend,
+        recorded_spend, is_high_value, paid_spend, pending_spend,
         Variance_GBP, Variance_pct, Supplier_Share_Of_Council_Pct
     )
     SELECT
@@ -395,7 +259,7 @@ SELECT @ready AS exceptions_passed, @rejected_rows AS rejected_rows, @review_row
         spend_category, supplier_name, description_column,
         actual_spend_gbp, budget_amount_gbp, spend_type, payment_status,
         procurement_method, funding_source, currency, supplier_flag,
-        recorded_spend, paid_spend, pending_spend,
+        recorded_spend, is_high_value, paid_spend, pending_spend,
         Variance_GBP, Variance_pct, Supplier_Share_Of_Council_Pct
     FROM accepted_data_import
     WHERE @ready = 1;
@@ -420,33 +284,35 @@ WHERE run_id = @run_id AND status = 'started' AND @ready = 1
   AND @final_count = @staged_count
   AND @final_actual = @staged_actual
   AND @final_budget = @staged_budget;
-
--- Run separately after confirming the audit update affected one row.
--- COMMIT;
--- SET SESSION sql_safe_updates = @previous_safe_updates;
+  
+  SELECT ROW_COUNT() AS updated_rows;
 
 SELECT * FROM load_audit WHERE run_id = @run_id;
 
--- If promotion fails, run these statements INSTEAD of Step 4.
--- ROLLBACK;
--- UPDATE load_audit
--- SET ended_at = NOW(), status = 'load_failed',
---     error_message = 'Promotion or final verification failed'
--- WHERE run_id = @run_id AND status = 'started';
--- COMMIT;
--- SET SESSION sql_safe_updates = @previous_safe_updates;
-
 SELECT run_id, status, staged_count, final_count, error_message
 FROM council_spending.load_audit
-WHERE run_id = 2;
+WHERE run_id = @run_id;
 
-SELECT COUNT(*) AS view_rows,
-       ROUND(SUM(recorded_spend), 2) AS recorded_spend_gbp
-FROM council_spending.variance_register;
-SELECT COUNT(*) AS final_rows
-FROM council_spending.accepted_data;
+SELECT @run_id AS run_id,
+       @ready AS exceptions_passed;
+       
+SELECT ROW_COUNT() AS updated_rows;
 
-SELECT @@hostname AS mysql_host, @@port AS mysql_port,
-       COUNT(*) AS final_rows
-FROM council_spending.accepted_data;
-commit;
+SELECT run_id, status, staged_count,
+       final_count, error_message
+FROM load_audit
+WHERE run_id = @run_id;
+
+SELECT
+    @run_id AS run_id,
+    status,
+    @ready AS ready_check,
+    @final_count = @staged_count AS count_match,
+    @final_actual = @staged_actual AS actual_match,
+    @final_budget = @staged_budget AS budget_match
+FROM load_audit
+WHERE run_id = @run_id;
+
+COMMIT;
+
+SET SESSION sql_safe_updates = @previous_safe_updates;
